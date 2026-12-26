@@ -4,6 +4,7 @@
 
 1. **桌面外壳缺失** —— 开机后没有桌面图标 / 没有任务栏（`explorer.exe`、`Progman`、`WorkerW`、`Shell_TrayWnd` 丢失）
 2. **全屏时任务栏不隐藏** —— 浏览器按 F11 全屏后任务栏仍压在最上层
+3. **按 Win+D 整个外壳崩掉** —— 桌面、任务栏一起消失，explorer 进程直接没了（Arke 0.12.3 的 taskbar panic）
 
 > 已在 `Windows 11 29716 (IoT S2C) + Arke 0.12.3` 实测通过。
 
@@ -15,6 +16,8 @@
 | `一键安装自启.bat` | 修复 **并** 安装开机自启守护 —— 以后 Arke / 内核再升级会自动重新修复 |
 | `一键检查状态.bat` | 只看当前状态，不做修改 |
 | `一键卸载.bat` | 移除自启与守护，任务栏恢复「始终置顶」 |
+| `一键安装WinD守护.bat` | **修 Win+D 崩溃**：拦住 Win+D 并自己做「显示桌面」，装开机自启 |
+| `一键卸载WinD守护.bat` | 移除 Win+D 守护与自启 |
 
 只想以后升级后不用管，双击 **`一键安装自启.bat`** 即可。全程**不需要管理员权限**，不需要重启。
 
@@ -46,6 +49,42 @@ SetWindowPos(Shell_TrayWnd, HWND_NOTOPMOST, 0,0,0,0, SWP_NOSIZE|SWP_NOMOVE|SWP_N
 - 退出全屏：任务栏立刻回到可见
 
 实测方式：开一个 `0,0 - 2560,1600` 的窗口后对屏幕底部采样，全部变成窗口内容即为成功。
+
+## 第三步（可选但强烈建议）：修 Win+D 一按就崩
+
+### 症状
+
+按 `Win+D` 想回桌面，结果桌面图标和任务栏一起消失，任务管理器里根本找不到 `explorer.exe`；有的机器上会“像进了文件管理器窗口，但没有外壳程序”。
+
+### 根因（不是设置问题，是 Arke 的 bug）
+
+`%LOCALAPPDATA%\Arke\arke.log` 里能直接看到：
+
+```
+ERROR panic (thread s2c-desktop-shell): panicked at crates\app\src\s2c_shell\taskbar.rs:1263:45:
+RefCell already mutably borrowed
+ERROR panic in a function that cannot unwind
+```
+
+`Win+D` 会走进 Arke 任务栏模块的「显示桌面」路径，那里有一处 `RefCell` 双重可变借用，panic 之后 `panic in a function that cannot unwind` 直接把**整个外壳进程带走**。任务栏窗口 `Shell_TrayWnd` 和桌面一起消失，所以看起来“没有这个程序”。
+
+### 修法：在钩子层把 Win+D 拦下来
+
+`win-d-guard/ArkeWinDGuard.exe`（源码 `win-d-guard/ArkeWinDGuard.cs`，10 KB，.NET Framework 自带运行库即可）做一个低层键盘钩子：
+
+1. 检测到「Win 按住 + D」→ 直接吞掉这个 `D`（返回 1），Arke 的 `WH_KEYBOARD_LL` 兜底热键永远收不到它
+2. 顺便吞掉这次 `Win` 的抬起，否则会弹开始菜单
+3. 自己用 `EnumWindows` + `ShowWindow(SW_MINIMIZE)` 做「显示桌面」，再按一次 `SW_RESTORE` 还原
+4. 个别 gpui/Zed 自绘窗口拒绝最小化时，用 `SetWindowPos(SWP_HIDEWINDOW)` 隐藏兜底，还原时 `SWP_SHOWWINDOW`
+
+安装位置 `C:\ProgramData\ArkeWinDGuard\`，自启同样是双写：`HKCU\...\Run\ArkeWinDGuard` + 启动文件夹 `ArkeWinDGuard.lnk`。
+日志：`C:\ProgramData\ArkeWinDGuard\guard.log`。
+
+### 已知限制
+
+- **提权窗口动不了**：以管理员身份运行的程序（例如本镜像自带的任务管理器 Argus）创建的窗口，普通权限的守护受 UIPI 限制无法最小化，按 Win+D 后它会留在桌面。
+- 守护必须运行；被卸载或被杀掉后，Win+D 会重新触发上面的 panic。
+- 只拦 `Win+D`，其它 Win 组合键（Win+E、Win+R…）行为不变。
 
 ## 为什么 Windows 设置里的开关是无效的
 
@@ -99,6 +138,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Fix-ArkeTaskbar.ps1 -Statu
 
 # 卸载
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Fix-ArkeTaskbar.ps1 -Uninstall
+
+# Win+D 守护：安装 / 查状态 / 卸载
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Fix-ArkeWinD.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Fix-ArkeWinD.ps1 -Status
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Fix-ArkeWinD.ps1 -Uninstall
 ```
 
 ## 兼容性说明
