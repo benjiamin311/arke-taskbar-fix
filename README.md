@@ -73,9 +73,11 @@ ERROR panic in a function that cannot unwind
 `win-d-guard/ArkeWinDGuard.exe`（源码 `win-d-guard/ArkeWinDGuard.cs`，10 KB，.NET Framework 自带运行库即可）做一个低层键盘钩子：
 
 1. 检测到「Win 按住 + D」→ 直接吞掉这个 `D`（返回 1），Arke 的 `WH_KEYBOARD_LL` 兜底热键永远收不到它
-2. 顺便吞掉这次 `Win` 的抬起，否则会弹开始菜单
+2. **绝不吞 Win 的抬起事件**，改在抬起前注入一次无害的 `Ctrl` 轻点 —— 外壳看到的是「Win+Ctrl」这个真实组合键，不会因为「单独按了 Win」而弹出开始菜单，同时键状态照常复位
 3. 自己用 `EnumWindows` + `ShowWindow(SW_MINIMIZE)` 做「显示桌面」，再按一次 `SW_RESTORE` 还原
 4. 个别 gpui/Zed 自绘窗口拒绝最小化时，用 `SetWindowPos(SWP_HIDEWINDOW)` 隐藏兜底，还原时 `SWP_SHOWWINDOW`
+
+> 第 2 条的写法是踩了坑才定下来的：最早版本为了压住开始菜单，把 Win 的**抬起**也吞了，结果系统一直以为 Win 还按着，之后打字全部变成 Win+字母 快捷键（按 `a` 弹操作中心之类）。现在的做法既不复位失败，也不弹开始菜单。
 
 安装位置 `C:\ProgramData\ArkeWinDGuard\`，自启同样是双写：`HKCU\...\Run\ArkeWinDGuard` + 启动文件夹 `ArkeWinDGuard.lnk`。
 日志：`C:\ProgramData\ArkeWinDGuard\guard.log`。
@@ -85,6 +87,7 @@ ERROR panic in a function that cannot unwind
 - **提权窗口动不了**：以管理员身份运行的程序（例如本镜像自带的任务管理器 Argus）创建的窗口，普通权限的守护受 UIPI 限制无法最小化，按 Win+D 后它会留在桌面。
 - 守护必须运行；被卸载或被杀掉后，Win+D 会重新触发上面的 panic。
 - 只拦 `Win+D`，其它 Win 组合键（Win+E、Win+R…）行为不变。
+- 如果你装过最早那版（吞 Win 抬起）并且已经出现「打字变快捷键」：**按一下 Win 键**（或注销/重启）即可把 Win 状态复位，换成新版后不会再发生。
 
 ## 为什么 Windows 设置里的开关是无效的
 
