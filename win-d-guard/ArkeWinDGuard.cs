@@ -13,7 +13,8 @@ static class Guard
 {
     const int WH_KEYBOARD_LL = 13;
     const int WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105;
-    const int VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_D = 0x44;
+    const int VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_D = 0x44, VK_CONTROL = 0x11;
+    const uint LLKHF_INJECTED = 0x10;
     const int GWL_EXSTYLE = -20, WS_EX_TOOLWINDOW = 0x00000080;
     const int SW_MINIMIZE = 6, SW_RESTORE = 9, SW_SHOW = 5;
     const uint GW_OWNER = 4;
@@ -44,6 +45,13 @@ static class Guard
     [DllImport("user32.dll")] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+    [DllImport("user32.dll")] static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    static void TapCtrl()
+    {
+        keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
+        keybd_event(VK_CONTROL, 0, 2, UIntPtr.Zero);
+    }
 
     delegate bool EnumProc(IntPtr h, IntPtr l);
     struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int x; public int y; }
@@ -68,6 +76,7 @@ static class Guard
             KBDLLHOOKSTRUCT k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
             int vk = (int)k.vkCode;
 
+
             if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
             {
                 if (vk == VK_LWIN || vk == VK_RWIN) { winDown = true; }
@@ -84,10 +93,14 @@ static class Guard
                 if (vk == VK_LWIN || vk == VK_RWIN)
                 {
                     winDown = false;
+                    // Never swallow the Win release (v1 bug: the system then believed Win
+                    // was still held and every later letter became a Win+<letter> shortcut).
+                    // Instead tap Ctrl first, so the shell sees Win+Ctrl (a real combo) and
+                    // does not pop the Start menu for a lone Win press.
                     if (consumedCombo)
                     {
                         consumedCombo = false;
-                        return (IntPtr)1; // swallow Win release so Start menu does not pop up
+                        TapCtrl();
                     }
                 }
             }
